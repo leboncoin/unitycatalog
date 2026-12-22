@@ -45,6 +45,7 @@ public class S3CredentialRenewalRoundTripTest {
   private String serverUrl;
   private final List<Request> requests = new ArrayList<>();
   private final AtomicInteger vendCount = new AtomicInteger();
+  private volatile boolean readOnlyPrincipal = false;
 
   @BeforeEach
   public void setUp() throws IOException {
@@ -114,6 +115,23 @@ public class S3CredentialRenewalRoundTripTest {
   }
 
   @Test
+  public void renewsWithTheOperationTheDriverWasGranted() throws Exception {
+    // A principal with SELECT only: UC refuses READ_WRITE, so the driver falls back to READ.
+    readOnlyPrincipal = true;
+    Map<String, String> options = new HashMap<>();
+    options.put("auth.type", "oauth");
+    options.put("auth.oauth.uri", serverUrl + TOKEN_PATH);
+    options.put("auth.oauth.clientId", "client-id");
+    options.put("auth.oauth.clientSecret", "client-secret");
+
+    AwsSessionCredentials renewed = renewOnExecutor(options);
+
+    assertThat(renewed.accessKeyId()).isEqualTo("access-key-2");
+    assertThat(lastRequestTo(UC_PATH + "/temporary-table-credentials").body)
+        .contains("\"operation\":\"READ\"");
+  }
+
+  @Test
   public void keepsTheCaseOfTheAuthKeysInTheTableProperties() {
     Map<String, String> options = new HashMap<>();
     options.put("auth.type", "oauth");
@@ -172,6 +190,14 @@ public class S3CredentialRenewalRoundTripTest {
               + "\"storage_location\":\"s3://bucket/tbl\",\"table_id\":\"table-1\","
               + "\"properties\":{},\"created_at\":0}";
     } else if (path.equals(UC_PATH + "/temporary-table-credentials")) {
+      if (readOnlyPrincipal && body.contains("READ_WRITE")) {
+        byte[] denied = "{\"error_code\":\"PERMISSION_DENIED\"}".getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(403, denied.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+          out.write(denied);
+        }
+        return;
+      }
       int n = vendCount.incrementAndGet();
       long expiration = Instant.now().toEpochMilli() + 5_000L;
       response =

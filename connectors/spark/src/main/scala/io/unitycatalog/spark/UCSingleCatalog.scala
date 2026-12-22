@@ -320,28 +320,29 @@ private class UCProxy(
     val extraSerdeProps: Map[String, String] = if (skipCredentialVending) {
       Map.empty
     } else {
-      val temporaryCredentials = {
+      val (temporaryCredentials, operation) = {
         try {
-          temporaryCredentialsApi
+          (temporaryCredentialsApi
             .generateTemporaryTableCredentials(
               // TODO: at this time, we don't know if the table will be read or written. For now we always
               //       request READ_WRITE credentials as the server doesn't distinguish between READ and
               //       READ_WRITE credentials as of today. When loading a table, Spark should tell if it's
               //       for read or write, we can request the proper credential after fixing Spark.
               new GenerateTemporaryTableCredential().tableId(tableId).operation(TableOperation.READ_WRITE)
-            )
+            ), TableOperation.READ_WRITE)
         } catch {
-          case e: ApiException => temporaryCredentialsApi
+          case e: ApiException => (temporaryCredentialsApi
             .generateTemporaryTableCredentials(
               new GenerateTemporaryTableCredential().tableId(tableId).operation(TableOperation.READ)
-            )
+            ), TableOperation.READ)
         }
       }
+      // Renew with the operation UC granted: a principal without MODIFY gets a 403 on READ_WRITE.
       UCSingleCatalog.generateCredentialProps(
         uri.getScheme,
         temporaryCredentials,
         Some(UCSingleCatalog.S3CredentialRenewal(
-          ucUri, tableId, TableOperation.READ_WRITE.getValue, authConfigs)))
+          ucUri, tableId, operation.getValue, authConfigs)))
     }
     val sparkTable = CatalogTable(
       identifier,
