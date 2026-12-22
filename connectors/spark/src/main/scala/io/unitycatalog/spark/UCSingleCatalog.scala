@@ -67,7 +67,8 @@ class UCSingleCatalog extends TableCatalog with SupportsNamespaces with Logging 
       temporaryCredentialsApi,
       skipCredentialVending,
       urlStr,
-      authConfigs.asScala.toMap)
+      // The case-insensitive view would lowercase the keys that the table properties carry.
+      authConfigs.asCaseSensitiveMap().asScala.toMap)
     proxy.initialize(name, options)
     if (UCSingleCatalog.LOAD_DELTA_CATALOG.get()) {
       try {

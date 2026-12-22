@@ -113,11 +113,36 @@ public class S3CredentialRenewalRoundTripTest {
         .isEqualTo("Bearer custom-token");
   }
 
+  @Test
+  public void keepsTheCaseOfTheAuthKeysInTheTableProperties() {
+    Map<String, String> options = new HashMap<>();
+    options.put("auth.type", "oauth");
+    options.put("auth.oauth.uri", serverUrl + TOKEN_PATH);
+    options.put("auth.oauth.clientId", "client-id");
+    options.put("auth.oauth.clientSecret", "client-secret");
+
+    // The plan and the Spark UI show these keys, so they must match the documented names.
+    assertThat(tableProperties(options))
+        .containsEntry("fs.s3a.uc.auth.oauth.clientId", "client-id")
+        .containsEntry("fs.s3a.uc.auth.oauth.clientSecret", "client-secret");
+  }
+
   /**
    * Load the table on the driver, copy its storage properties into a new Hadoop configuration as an
    * executor sees them, then resolve credentials there.
    */
   private AwsSessionCredentials renewOnExecutor(Map<String, String> authOptions) {
+    Configuration conf = new Configuration(false);
+    tableProperties(authOptions).forEach(conf::set);
+    assertThat(vendCount.get()).isEqualTo(1);
+    // The bootstrap credential expires within the default lead time, so this call must re-vend.
+    S3VendedCredentialsProvider provider =
+        new S3VendedCredentialsProvider(URI.create("s3://bucket/tbl"), conf);
+    return (AwsSessionCredentials) provider.resolveCredentials();
+  }
+
+  /** Return the storage properties of the table that the driver loads with these options. */
+  private Map<String, String> tableProperties(Map<String, String> authOptions) {
     Map<String, String> options = new HashMap<>(authOptions);
     options.put("uri", serverUrl);
     UCSingleCatalog catalog = new UCSingleCatalog();
@@ -125,14 +150,8 @@ public class S3CredentialRenewalRoundTripTest {
 
     Table table = catalog.loadTable(Identifier.of(new String[] {"sch"}, "tbl"));
 
-    Configuration conf = new Configuration(false);
-    scala.collection.JavaConverters.mapAsJavaMap(((V1Table) table).v1Table().storage().properties())
-        .forEach(conf::set);
-    assertThat(vendCount.get()).isEqualTo(1);
-    // The bootstrap credential expires within the default lead time, so this call must re-vend.
-    S3VendedCredentialsProvider provider =
-        new S3VendedCredentialsProvider(URI.create("s3://bucket/tbl"), conf);
-    return (AwsSessionCredentials) provider.resolveCredentials();
+    return scala.collection.JavaConverters.mapAsJavaMap(
+        ((V1Table) table).v1Table().storage().properties());
   }
 
   private void handle(HttpExchange exchange) throws IOException {
