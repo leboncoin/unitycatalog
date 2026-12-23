@@ -18,7 +18,7 @@ public class AuthConfigUtils {
 
   private AuthConfigUtils() {}
 
-  public static Map<String, String> buildAuthConfigs(Map<String, String> configs) {
+  public static CaseInsensitiveStringMap buildAuthConfigs(Map<String, String> configs) {
     Map<String, String> newConfigs = new HashMap<>();
 
     for (Map.Entry<String, String> e : configs.entrySet()) {

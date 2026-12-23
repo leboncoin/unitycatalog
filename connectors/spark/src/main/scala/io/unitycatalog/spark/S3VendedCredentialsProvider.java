@@ -7,7 +7,7 @@ import io.unitycatalog.client.model.AwsCredentials;
 import io.unitycatalog.client.model.GenerateTemporaryTableCredential;
 import io.unitycatalog.client.model.TableOperation;
 import io.unitycatalog.client.model.TemporaryCredentials;
-import io.unitycatalog.spark.auth.AuthConfigUtils;
+import io.unitycatalog.spark.auth.catalog.AuthConfigs;
 import io.unitycatalog.spark.auth.catalog.UCTokenProvider;
 import java.net.URI;
 import java.time.Instant;
@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.hadoop.conf.Configuration;
+import org.apache.spark.sql.util.CaseInsensitiveStringMap;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 
@@ -120,8 +121,11 @@ public class S3VendedCredentialsProvider implements AwsCredentialsProvider {
     ApiClient apiClient =
         new ApiClient().setHost(uri.getHost()).setPort(uri.getPort()).setScheme(uri.getScheme());
 
-    Map<String, String> authConfigs = AuthConfigUtils.buildAuthConfigs(prefixedAuthOptions());
-    if (!authConfigs.isEmpty()) {
+    // UCSingleCatalog already normalised these options on the driver, so they go straight to the
+    // provider. The Hadoop properties hold them with lowercase keys, and the providers read
+    // camelCase keys such as oidc.clientId, so the lookup must ignore case.
+    Map<String, String> authConfigs = new CaseInsensitiveStringMap(prefixedAuthOptions());
+    if (authConfigs.containsKey(AuthConfigs.TYPE)) {
       UCTokenProvider tokenProvider = UCTokenProvider.create(authConfigs);
       apiClient =
           apiClient.setRequestInterceptor(
@@ -153,10 +157,7 @@ public class S3VendedCredentialsProvider implements AwsCredentialsProvider {
         vended.getExpirationTime());
   }
 
-  /**
-   * Re-keys the auth options from {@link #UC_AUTH_PREFIX} to the bare names {@link AuthConfigUtils}
-   * expects, so the catalog and the provider share one normalization path.
-   */
+  /** Return the auth options that the driver normalised, without {@link #UC_AUTH_PREFIX}. */
   private Map<String, String> prefixedAuthOptions() {
     Map<String, String> options = new HashMap<>();
     conf.getPropsWithPrefix(UC_AUTH_PREFIX).forEach(options::put);

@@ -67,7 +67,8 @@ class UCSingleCatalog extends TableCatalog with SupportsNamespaces with Logging 
       temporaryCredentialsApi,
       skipCredentialVending,
       urlStr,
-      authConfigs.asScala.toMap)
+      // The case-insensitive view would lowercase the keys that the table properties carry.
+      authConfigs.asCaseSensitiveMap().asScala.toMap)
     proxy.initialize(name, options)
     if (UCSingleCatalog.LOAD_DELTA_CATALOG.get()) {
       try {
@@ -319,28 +320,23 @@ private class UCProxy(
     val extraSerdeProps: Map[String, String] = if (skipCredentialVending) {
       Map.empty
     } else {
-      val temporaryCredentials = {
-        try {
-          temporaryCredentialsApi
-            .generateTemporaryTableCredentials(
-              // TODO: at this time, we don't know if the table will be read or written. For now we always
-              //       request READ_WRITE credentials as the server doesn't distinguish between READ and
-              //       READ_WRITE credentials as of today. When loading a table, Spark should tell if it's
-              //       for read or write, we can request the proper credential after fixing Spark.
-              new GenerateTemporaryTableCredential().tableId(tableId).operation(TableOperation.READ_WRITE)
-            )
-        } catch {
-          case e: ApiException => temporaryCredentialsApi
-            .generateTemporaryTableCredentials(
-              new GenerateTemporaryTableCredential().tableId(tableId).operation(TableOperation.READ)
-            )
-        }
-      }
+      def vend(operation: TableOperation) = (
+        temporaryCredentialsApi.generateTemporaryTableCredentials(
+          new GenerateTemporaryTableCredential().tableId(tableId).operation(operation)),
+        operation)
+      // TODO: at this time, we don't know if the table will be read or written. For now we always
+      //       request READ_WRITE credentials as the server doesn't distinguish between READ and
+      //       READ_WRITE credentials as of today. When loading a table, Spark should tell if it's
+      //       for read or write, we can request the proper credential after fixing Spark.
+      val (temporaryCredentials, operation) =
+        try vend(TableOperation.READ_WRITE)
+        catch { case _: ApiException => vend(TableOperation.READ) }
+      // Renew with the operation UC granted: a principal without MODIFY gets a 403 on READ_WRITE.
       UCSingleCatalog.generateCredentialProps(
         uri.getScheme,
         temporaryCredentials,
         Some(UCSingleCatalog.S3CredentialRenewal(
-          ucUri, tableId, TableOperation.READ_WRITE.getValue, authConfigs)))
+          ucUri, tableId, operation.getValue, authConfigs)))
     }
     val sparkTable = CatalogTable(
       identifier,
